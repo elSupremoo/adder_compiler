@@ -1,0 +1,126 @@
+--- TEST 1: num ---
+69make: `test/num.run' is up to date.
+make: `test/num.s' is up to date.
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 69
+  ret
+69
+
+--- TEST 2: add1 ---
+(add1 10)make: `test/add1.run' is up to date.
+cargo run -- test/add1.snek test/add1.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/adder test/add1.snek test/add1.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 10
+add rax, 1
+  ret
+11
+
+--- TEST 3: sub1 ---
+(sub1 67)make: `test/sub1.run' is up to date.
+cargo run -- test/sub1.snek test/sub1.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/sub1.snek test/sub1.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 67
+sub rax, 1
+  ret
+66
+
+--- TEST 4: negate ---
+(negate 9)make: `test/negate.run' is up to date.
+cargo run -- test/negate.snek test/negate.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/negate.snek test/negate.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 9
+neg rax
+  ret
+-9
+
+--- TEST 5: nested_add ---
+(add1 (add1 (add1 64)))make: `test/nested_add.run' is up to date.
+cargo run -- test/nested_add.snek test/nested_add.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/nested_add.snek test/nested_add.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 64
+add rax, 1
+add rax, 1
+add rax, 1
+  ret
+67
+
+--- TEST 6: nested_mixed ---
+(add1 (sub1 (add1 44)))make: `test/nested_mixed.run' is up to date.
+cargo run -- test/nested_mixed.snek test/nested_mixed.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/nested_mixed.snek test/nested_mixed.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 44
+add rax, 1
+sub rax, 1
+add rax, 1
+  ret
+45
+
+--- TEST 7: negate_negative ---
+cat: test/negate_negative.snek: No such file or directory
+make: *** No rule to make target `test/negate_negative.run'.  Stop.
+make: *** No rule to make target `test/negate_negative.s'.  Stop.
+cat: test/negate_negative.s: No such file or directory
+zsh: no such file or directory: ./test/negate_negative.run
+
+--- TEST 8: complex ---
+(negate (add1 (sub1 (negate 20))))make: `test/complex.run' is up to date.
+cargo run -- test/complex.snek test/complex.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/complex.snek test/complex.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 20
+neg rax
+sub rax, 1
+add rax, 1
+neg rax
+  ret
+20
+
+--- TEST 9: zero ---
+0make: `test/zero.run' is up to date.
+cargo run -- test/zero.snek test/zero.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/zero.snek test/zero.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 0
+  ret
+0
+
+--- TEST 10: large_num ---
+(add1 2138281998)make: `test/large_num.run' is up to date.
+cargo run -- test/large_num.snek test/large_num.s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/adder test/large_num.snek test/large_num.s`
+section .text
+global our_code_starts_here
+our_code_starts_here:
+  mov rax, 2138281998
+add rax, 1
+  ret
+2138281999
