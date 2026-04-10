@@ -1,0 +1,2 @@
+(fun (foo x) (let ((x (* x 2))) (+ x 1)))
+(foo 10)

@@ -1,0 +1,5 @@
+(fun (iseven n)
+  (if (= n 0) true (isodd (- n 1))))
+(fun (isodd n)
+  (if (= n 0) false (iseven (- n 1))))
+(iseven 4)

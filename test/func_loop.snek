@@ -1,0 +1,6 @@
+(fun (countdown x)
+  (loop
+    (if (= x 0)
+      (break 42)
+      (set! x (- x 1)))))
+(countdown 5)

@@ -1,0 +1,5 @@
+(fun (deep x)
+  (if (= x 0)
+    0
+    (+ 1 (deep (- x 1)))))
+(deep 10)

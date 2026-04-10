@@ -7,15 +7,18 @@ use sexp::*;
 use sexp::Atom::*;
 use im::HashMap;
 
+#[derive(Debug, Clone)]
 enum UnOp {
-    Add1, Sub1, Negate, IsNum, IsBool,
+    Add1, Sub1, Negate, IsNum, IsBool, Print,
 }
 
+#[derive(Debug, Clone)]
 enum BinOp {
     Plus, Minus, Times,
     Less, Greater, LessEq, GreaterEq, Equal,
 }
 
+#[derive(Debug, Clone)]
 enum Expr {
     Number(i32),
     Bool(bool),
@@ -29,13 +32,91 @@ enum Expr {
     Loop(Box<Expr>),
     Break(Box<Expr>),
     Set(String, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+#[derive(Debug)]
+struct Definition {
+    name: String,
+    params: Vec<String>,
+    body: Expr,
+}
+
+#[derive(Debug)]
+struct Program {
+    defns: Vec<Definition>,
+    main: Expr,
+}
+
+fn parse_program(s: &Sexp) -> Program {
+    match s {
+        Sexp::List(items) => {
+            let mut defns = vec![];
+            let mut main_expr = None;
+            
+            for item in items {
+                if let Some(defn) = try_parse_defn(item) {
+                    if main_expr.is_some() {
+                        panic!("Definition after main expression");
+                    }
+                    defns.push(defn);
+                } else if main_expr.is_none() {
+                    main_expr = Some(parse_expr(item));
+                } else {
+                    panic!("Multiple main expressions");
+                }
+            }
+            
+            Program {
+                defns,
+                main: main_expr.expect("No main expression"),
+            }
+        }
+        _ => panic!("Invalid program"),
+    }
+}
+
+fn try_parse_defn(s: &Sexp) -> Option<Definition> {
+    match s {
+        Sexp::List(vec) => match &vec[..] {
+            [Sexp::Atom(S(fun)), Sexp::List(signature), body] if fun == "fun" => {
+                match &signature[..] {
+                    [Sexp::Atom(S(name)), params @ ..] => {
+                        let param_names: Vec<String> = params.iter().map(|p| {
+                            match p {
+                                Sexp::Atom(S(name)) => name.clone(),
+                                _ => panic!("Invalid parameter"),
+                            }
+                        }).collect();
+                        
+                        let mut set = HashSet::new();
+                        for p in &param_names {
+                            if !set.insert(p) {
+                                panic!("Duplicate parameter");
+                            }
+                        }
+                        
+                        Some(Definition {
+                            name: name.clone(),
+                            params: param_names,
+                            body: parse_expr(body),
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn parse_bind(s: &Sexp) -> (String, Expr) {
     match s {
         Sexp::List(vec) => match &vec[..] {
             [Sexp::Atom(S(name)), expr] => {
-                if name == "true" || name == "false" || name == "input" || name == "let" || name == "set!" || name == "if" || name == "block" || name == "loop" || name == "break" {
+                let reserved = ["true", "false", "input", "let", "set!", "if", "block", "loop", "break", "print"];
+                if reserved.contains(&name.as_str()) {
                     panic!("Invalid keyword inside bind: {}", name);
                 }
                 (name.clone(), parse_expr(expr))
@@ -121,6 +202,7 @@ fn parse_expr(s: &Sexp) -> Expr {
                 Sexp::Atom(S(op)) if op == "negate" => Expr::UnOp(UnOp::Negate, Box::new(parse_expr(&vec[1]))),
                 Sexp::Atom(S(op)) if op == "isnum" => Expr::UnOp(UnOp::IsNum, Box::new(parse_expr(&vec[1]))),
                 Sexp::Atom(S(op)) if op == "isbool" => Expr::UnOp(UnOp::IsBool, Box::new(parse_expr(&vec[1]))),
+                Sexp::Atom(S(op)) if op == "print" => Expr::UnOp(UnOp::Print, Box::new(parse_expr(&vec[1]))),
                 Sexp::Atom(S(op)) if op == "+" => Expr::BinOp(BinOp::Plus, Box::new(parse_expr(&vec[1])), Box::new(parse_expr(&vec[2]))),
                 Sexp::Atom(S(op)) if op == "-" => Expr::BinOp(BinOp::Minus, Box::new(parse_expr(&vec[1])), Box::new(parse_expr(&vec[2]))),
                 Sexp::Atom(S(op)) if op == "*" => Expr::BinOp(BinOp::Times, Box::new(parse_expr(&vec[1])), Box::new(parse_expr(&vec[2]))),
@@ -129,6 +211,13 @@ fn parse_expr(s: &Sexp) -> Expr {
                 Sexp::Atom(S(op)) if op == "<=" => Expr::BinOp(BinOp::LessEq, Box::new(parse_expr(&vec[1])), Box::new(parse_expr(&vec[2]))),
                 Sexp::Atom(S(op)) if op == ">=" => Expr::BinOp(BinOp::GreaterEq, Box::new(parse_expr(&vec[1])), Box::new(parse_expr(&vec[2]))),
                 Sexp::Atom(S(op)) if op == "=" => Expr::BinOp(BinOp::Equal, Box::new(parse_expr(&vec[1])), Box::new(parse_expr(&vec[2]))),
+                Sexp::Atom(S(name)) => {
+                    let mut args = Vec::new();
+                    for e in vec[1..].iter() {
+                        args.push(parse_expr(e));
+                    }
+                    Expr::Call(name.clone(), args)
+                }
                 _ => panic!("Invalid syntax: {:?}", s),
             }
         },
@@ -145,6 +234,7 @@ fn new_label(l_counter: &mut i32, name: &str) -> String {
 fn compile_to_instrs(
     e: &Expr,
     env: &HashMap<String, i32>,
+    fn_env: &std::collections::HashMap<String, usize>,
     si: i32,
     l_counter: &mut i32,
     b_target: &Option<String>
@@ -166,14 +256,17 @@ fn compile_to_instrs(
             (instrs, si)
         }
         Expr::Input => {
-            // we will store input at the first reserved stack slot at start of program, e.g. [rsp - 8]
-            instrs.push("mov rax, [rsp-8]".to_string());
+            instrs.push("mov rax, [rbp-8]".to_string());
             (instrs, si)
         }
         Expr::Id(name) => {
             match env.get(name) {
                 Some(slot) => {
-                    instrs.push(format!("mov rax, [rsp-{}]", 8 * slot));
+                    if *slot < 0 {
+                        instrs.push(format!("mov rax, [rbp+{}]", 8 * -slot));
+                    } else {
+                        instrs.push(format!("mov rax, [rbp-{}]", 8 * slot));
+                    }
                     (instrs, si)
                 }
                 None => panic!("Unbound variable identifier {}", name),
@@ -182,9 +275,13 @@ fn compile_to_instrs(
         Expr::Set(name, val) => {
             match env.get(name) {
                 Some(slot) => {
-                    let (mut val_instrs, si2) = compile_to_instrs(val, env, si, l_counter, b_target);
+                    let (mut val_instrs, si2) = compile_to_instrs(val, env, fn_env, si, l_counter, b_target);
                     instrs.append(&mut val_instrs);
-                    instrs.push(format!("mov [rsp-{}], rax", 8 * slot));
+                    if *slot < 0 {
+                        instrs.push(format!("mov [rbp+{}], rax", 8 * -slot));
+                    } else {
+                        instrs.push(format!("mov [rbp-{}], rax", 8 * slot));
+                    }
                     (instrs, si2)
                 }
                 None => panic!("Unbound variable identifier {}", name),
@@ -197,15 +294,15 @@ fn compile_to_instrs(
             let mut locals = HashSet::new();
             for (name, expr) in binds.iter() {
                 if locals.contains(name) { panic!("Duplicate binding"); }
-                let (mut b_instrs, si2) = compile_to_instrs(expr, &cur_env, cur_si, l_counter, b_target);
+                let (mut b_instrs, si2) = compile_to_instrs(expr, &cur_env, fn_env, cur_si, l_counter, b_target);
                 instrs.append(&mut b_instrs);
-                instrs.push(format!("mov [rsp-{}], rax", 8 * cur_si));
+                instrs.push(format!("mov [rbp-{}], rax", 8 * cur_si));
                 cur_env = cur_env.update(name.clone(), cur_si);
                 locals.insert(name.clone());
                 cur_si += 1;
                 max_si = max_si.max(si2).max(cur_si);
             }
-            let (mut body_instrs, si_end) = compile_to_instrs(body, &cur_env, cur_si, l_counter, b_target);
+            let (mut body_instrs, si_end) = compile_to_instrs(body, &cur_env, fn_env, cur_si, l_counter, b_target);
             instrs.append(&mut body_instrs);
             max_si = max_si.max(si_end);
             (instrs, max_si)
@@ -213,7 +310,7 @@ fn compile_to_instrs(
         Expr::Block(exprs) => {
             let mut max_si = si;
             for expr in exprs {
-                let (mut e_instrs, si2) = compile_to_instrs(expr, env, si, l_counter, b_target);
+                let (mut e_instrs, si2) = compile_to_instrs(expr, env, fn_env, si, l_counter, b_target);
                 instrs.append(&mut e_instrs);
                 max_si = max_si.max(si2);
             }
@@ -222,17 +319,17 @@ fn compile_to_instrs(
         Expr::If(cond, thn, els) => {
             let else_label = new_label(l_counter, "if_else");
             let end_label = new_label(l_counter, "if_end");
-            let (mut cond_instrs, cond_si) = compile_to_instrs(cond, env, si, l_counter, b_target);
+            let (mut cond_instrs, cond_si) = compile_to_instrs(cond, env, fn_env, si, l_counter, b_target);
             instrs.append(&mut cond_instrs);
             instrs.push("cmp rax, 1".to_string()); // check if false
             instrs.push(format!("je {}", else_label));
             
-            let (mut thn_instrs, thn_si) = compile_to_instrs(thn, env, si, l_counter, b_target);
+            let (mut thn_instrs, thn_si) = compile_to_instrs(thn, env, fn_env, si, l_counter, b_target);
             instrs.append(&mut thn_instrs);
             instrs.push(format!("jmp {}", end_label));
             
             instrs.push(format!("{}:", else_label));
-            let (mut els_instrs, els_si) = compile_to_instrs(els, env, si, l_counter, b_target);
+            let (mut els_instrs, els_si) = compile_to_instrs(els, env, fn_env, si, l_counter, b_target);
             instrs.append(&mut els_instrs);
             instrs.push(format!("{}:", end_label));
             
@@ -242,7 +339,7 @@ fn compile_to_instrs(
             let loop_start = new_label(l_counter, "loop_start");
             let loop_end = new_label(l_counter, "loop_end");
             instrs.push(format!("{}:", loop_start));
-            let (mut body_instrs, b_si) = compile_to_instrs(body, env, si, l_counter, &Some(loop_end.clone()));
+            let (mut body_instrs, b_si) = compile_to_instrs(body, env, fn_env, si, l_counter, &Some(loop_end.clone()));
             instrs.append(&mut body_instrs);
             instrs.push(format!("jmp {}", loop_start));
             instrs.push(format!("{}:", loop_end));
@@ -251,7 +348,7 @@ fn compile_to_instrs(
         Expr::Break(e) => {
             match b_target {
                 Some(label) => {
-                    let (mut e_instrs, e_si) = compile_to_instrs(e, env, si, l_counter, b_target);
+                    let (mut e_instrs, e_si) = compile_to_instrs(e, env, fn_env, si, l_counter, b_target);
                     instrs.append(&mut e_instrs);
                     instrs.push(format!("jmp {}", label));
                     (instrs, e_si)
@@ -260,13 +357,16 @@ fn compile_to_instrs(
             }
         }
         Expr::UnOp(op, sub) => {
-            let (mut sub_instrs, si2) = compile_to_instrs(sub, env, si, l_counter, b_target);
+            let (mut sub_instrs, si2) = compile_to_instrs(sub, env, fn_env, si, l_counter, b_target);
             instrs.append(&mut sub_instrs);
             match op {
+                UnOp::Print => {
+                    instrs.push("mov rdi, rax".to_string());
+                    instrs.push("call snek_print".to_string());
+                }
                 UnOp::Add1 | UnOp::Sub1 | UnOp::Negate => {
-                    // Check if number
                     instrs.push("test rax, 1".to_string());
-                    instrs.push("jnz snek_error_invalid_arg".to_string()); // Must be a number (0 LSB)
+                    instrs.push("jnz snek_error_invalid_arg".to_string());
                     
                     match op {
                         UnOp::Add1 => {
@@ -286,8 +386,6 @@ fn compile_to_instrs(
                 }
                 UnOp::IsNum => {
                     instrs.push("and rax, 1".to_string());
-                    // if rax == 0, it was a number. We need 3 (true).
-                    // if rax == 1, it was a bool. We need 1 (false).
                     let true_label = new_label(l_counter, "isnum_true");
                     let end_label = new_label(l_counter, "isnum_end");
                     instrs.push("cmp rax, 0".to_string());
@@ -300,8 +398,6 @@ fn compile_to_instrs(
                 }
                 UnOp::IsBool => {
                     instrs.push("and rax, 1".to_string());
-                    // if rax == 1, it was a bool. We need 3 (true).
-                    // if rax == 0, it was a num. We need 1 (false).
                     let true_label = new_label(l_counter, "isbool_true");
                     let end_label = new_label(l_counter, "isbool_end");
                     instrs.push("cmp rax, 1".to_string());
@@ -316,17 +412,15 @@ fn compile_to_instrs(
             (instrs, si2)
         }
         Expr::BinOp(op, left, right) => {
-            let (mut left_instrs, si1) = compile_to_instrs(left, env, si, l_counter, b_target);
+            let (mut left_instrs, si1) = compile_to_instrs(left, env, fn_env, si, l_counter, b_target);
             instrs.append(&mut left_instrs);
-            instrs.push(format!("mov [rsp-{}], rax", 8 * si)); // push left
-            let (mut right_instrs, si2) = compile_to_instrs(right, env, si + 1, l_counter, b_target);
+            instrs.push(format!("mov [rbp-{}], rax", 8 * si)); // push left
+            let (mut right_instrs, si2) = compile_to_instrs(right, env, fn_env, si + 1, l_counter, b_target);
             instrs.append(&mut right_instrs);
-            // Result of right is in rax
-            let left_op = format!("qword [rsp-{}]", 8 * si);
+            let left_op = format!("qword [rbp-{}]", 8 * si);
             
             match op {
                 BinOp::Plus | BinOp::Minus | BinOp::Times => {
-                    // check both operands are numbers!
                     instrs.push(format!("mov rbx, {}", left_op));
                     instrs.push("test rbx, 1".to_string());
                     instrs.push("jnz snek_error_invalid_arg".to_string());
@@ -345,10 +439,7 @@ fn compile_to_instrs(
                             instrs.push("jo snek_error_overflow".to_string());
                         }
                         BinOp::Times => {
-                            // Because both are tagged (n<<1) and (m<<1), multiplying gives (n*m)<<2.
-                            // To maintain tag, we want (n*m)<<1.
-                            
-                            instrs.push("sar rax, 1".to_string()); // Keep negative numbers valid!
+                            instrs.push("sar rax, 1".to_string());
                             instrs.push(format!("imul rax, {}", left_op));
                             instrs.push("jo snek_error_overflow".to_string());
                         }
@@ -356,27 +447,24 @@ fn compile_to_instrs(
                     }
                 }
                 BinOp::Equal => {
-                    // Types must match. If logic: rax and rbx must have same LSB tag.
                     let true_label = new_label(l_counter, "eq_true");
                     let end_label = new_label(l_counter, "eq_end");
                     instrs.push(format!("mov rbx, {}", left_op));
                     
-                    // check tags match
                     instrs.push("mov rcx, rbx".to_string());
                     instrs.push("xor rcx, rax".to_string());
-                    instrs.push("test rcx, 1".to_string()); // diff in tag -> not 0
-                    instrs.push("jnz snek_error_invalid_arg".to_string()); // types differ
+                    instrs.push("test rcx, 1".to_string());
+                    instrs.push("jnz snek_error_invalid_arg".to_string());
                     
                     instrs.push("cmp rbx, rax".to_string());
                     instrs.push(format!("je {}", true_label));
-                    instrs.push("mov rax, 1".to_string()); // false
+                    instrs.push("mov rax, 1".to_string());
                     instrs.push(format!("jmp {}", end_label));
                     instrs.push(format!("{}:", true_label));
-                    instrs.push("mov rax, 3".to_string()); // true
+                    instrs.push("mov rax, 3".to_string());
                     instrs.push(format!("{}:", end_label));
                 }
                 BinOp::Less | BinOp::Greater | BinOp::LessEq | BinOp::GreaterEq => {
-                    // For comparison, both must be numbers
                     instrs.push(format!("mov rbx, {}", left_op));
                     instrs.push("test rbx, 1".to_string());
                     instrs.push("jnz snek_error_invalid_arg".to_string());
@@ -400,9 +488,151 @@ fn compile_to_instrs(
                     instrs.push(format!("{}:", end_label));
                 }
             }
-            (instrs, si2)
+            (instrs, si1.max(si2))
+        }
+        Expr::Call(name, args) => {
+            match fn_env.get(name) {
+                Some(arity) => {
+                    if *arity != args.len() {
+                        panic!("Wrong number of arguments");
+                    }
+                }
+                None => panic!("Function {} undefined", name),
+            }
+
+            let mut max_si = si;
+            let mut args_sis = Vec::new();
+            
+            for arg in args.iter() {
+                let (mut arg_instrs, arg_si) = compile_to_instrs(arg, env, fn_env, max_si, l_counter, b_target);
+                instrs.append(&mut arg_instrs);
+                instrs.push(format!("mov [rbp-{}], rax", 8 * max_si));
+                args_sis.push(max_si);
+                max_si = max_si.max(arg_si) + 1;
+            }
+            
+            let padding = if args.len() % 2 != 0 { 8 } else { 0 };
+            if padding > 0 {
+                instrs.push(format!("sub rsp, {}", padding));
+            }
+            
+            for slot in args_sis.iter().rev() {
+                instrs.push(format!("mov rax, [rbp-{}]", 8 * slot));
+                instrs.push("push rax".to_string());
+            }
+            
+            instrs.push(format!("call fun_{}", name));
+            
+            let total_cleanup = args.len() * 8 + padding;
+            if total_cleanup > 0 {
+                instrs.push(format!("add rsp, {}", total_cleanup));
+            }
+            
+            (instrs, max_si)
         }
     }
+}
+
+fn compile_defn(defn: &Definition, fn_env: &std::collections::HashMap<String, usize>, label_counter: &mut i32) -> String {
+    let mut instrs = vec![];
+    instrs.push(format!("fun_{}:", defn.name));
+    instrs.push("  push rbp".to_string());
+    instrs.push("  mov rbp, rsp".to_string());
+    
+    let mut env = HashMap::new();
+    for (i, param) in defn.params.iter().enumerate() {
+        env.insert(param.clone(), -(2 + i as i32));
+    }
+    
+    let (body_instrs, si_end) = compile_to_instrs(&defn.body, &env, fn_env, 1, label_counter, &None);
+    
+    let used_slots = si_end.max(1) - 1;
+    let mut bytes = 8 * used_slots;
+    if bytes % 16 != 0 {
+        bytes += 8;
+    }
+    
+    if bytes > 0 {
+        instrs.push(format!("  sub rsp, {}", bytes));
+    }
+    
+    for ins in body_instrs {
+        instrs.push(format!("  {}", ins));
+    }
+    
+    if bytes > 0 {
+        instrs.push(format!("  add rsp, {}", bytes));
+    }
+    
+    instrs.push("  pop rbp".to_string());
+    instrs.push("  ret".to_string());
+    
+    instrs.join("\n")
+}
+
+fn compile_program(prog: &Program) -> String {
+    let mut label_counter = 0;
+    let mut asm = vec![];
+
+    let mut fn_env = std::collections::HashMap::new();
+    for defn in &prog.defns {
+        if fn_env.contains_key(&defn.name) {
+            panic!("Duplicate function");
+        }
+        fn_env.insert(defn.name.clone(), defn.params.len());
+    }
+    
+    asm.push("section .text".to_string());
+    asm.push("global our_code_starts_here".to_string());
+    asm.push("extern snek_error".to_string());
+    asm.push("extern snek_print".to_string());
+    
+    asm.push("snek_error_invalid_arg:".to_string());
+    asm.push("  mov rdi, 1".to_string());
+    asm.push("  call snek_error".to_string());
+    asm.push("  ret".to_string());
+    
+    asm.push("snek_error_overflow:".to_string());
+    asm.push("  mov rdi, 2".to_string());
+    asm.push("  call snek_error".to_string());
+    asm.push("  ret\n".to_string());
+
+    for defn in &prog.defns {
+        asm.push(compile_defn(defn, &fn_env, &mut label_counter));
+        asm.push("".to_string());
+    }
+    
+    asm.push("our_code_starts_here:".to_string());
+    asm.push("  push rbp".to_string());
+    asm.push("  mov rbp, rsp".to_string());
+    
+    let empty_env = HashMap::new();
+    let (body_instrs, si_end) = compile_to_instrs(&prog.main, &empty_env, &fn_env, 2, &mut label_counter, &None);
+    
+    let used_slots = si_end.max(2) - 1; 
+    let mut bytes = 8 * used_slots;
+    if bytes % 16 != 0 {
+        bytes += 8;
+    }
+    
+    if bytes > 0 {
+        asm.push(format!("  sub rsp, {}", bytes));
+    }
+    
+    asm.push("  mov [rbp-8], rdi".to_string());
+    
+    for ins in body_instrs {
+        asm.push(format!("  {}", ins));
+    }
+    
+    if bytes > 0 {
+        asm.push(format!("  add rsp, {}", bytes));
+    }
+    
+    asm.push("  pop rbp".to_string());
+    asm.push("  ret\n".to_string());
+    
+    asm.join("\n")
 }
 
 fn main() -> std::io::Result<()> {
@@ -418,55 +648,9 @@ fn main() -> std::io::Result<()> {
     in_file.read_to_string(&mut in_contents)?;
 
     let sexp = parse(&in_contents).unwrap();
-    let expr = parse_expr(&sexp);
+    let prog = parse_program(&sexp);
 
-    let env: HashMap<String, i32> = HashMap::new();
-    let mut l_counter = 0;
-    let b_target = None;
-    // We start compiling at si=2 because 1 is reserved for input
-    let (instrs, mut si_end) = compile_to_instrs(&expr, &env, 2, &mut l_counter, &b_target);
-
-    si_end = si_end.max(2);
-    // Align stack: if slots is odd, pad to even for 16-byte alignment, 
-    // although our_code_starts_here handles alignment if necessary.
-    let used_slots = si_end - 1;
-    let mut bytes = 8 * used_slots;
-    if bytes % 16 != 0 {
-        bytes += 8;
-    }
-
-    let mut asm_program = String::new();
-    asm_program.push_str("section .text\n");
-    asm_program.push_str("global our_code_starts_here\n");
-    asm_program.push_str("extern snek_error\n");
-
-    // Implement error handlers cleanly
-    asm_program.push_str("snek_error_invalid_arg:\n");
-    asm_program.push_str("  mov rdi, 1\n");
-    asm_program.push_str("  push rbp\n  call snek_error\n  pop rbp\n  ret\n");
-
-    asm_program.push_str("snek_error_overflow:\n");
-    asm_program.push_str("  mov rdi, 2\n");
-    asm_program.push_str("  push rbp\n  call snek_error\n  pop rbp\n  ret\n");
-
-    asm_program.push_str("our_code_starts_here:\n");
-    // allocate stack
-    if bytes > 0 {
-        asm_program.push_str(&format!("  sub rsp, {}\n", bytes));
-    }
-    // save input arg (RDI) into stack slot 1
-    asm_program.push_str("  mov [rsp-8], rdi\n");
-    
-    for i in instrs.iter() {
-        asm_program.push_str("  ");
-        asm_program.push_str(i);
-        asm_program.push_str("\n");
-    }
-    
-    if bytes > 0 {
-        asm_program.push_str(&format!("  add rsp, {}\n", bytes));
-    }
-    asm_program.push_str("  ret\n");
+    let asm_program = compile_program(&prog);
 
     let mut out_file = File::create(out_name)?;
     out_file.write_all(asm_program.as_bytes())?;

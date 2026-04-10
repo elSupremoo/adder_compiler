@@ -1,0 +1,2 @@
+(fun (node val l r) (+ val (+ l r)))
+(node 1 (node 2 0 0) (node 3 0 0))

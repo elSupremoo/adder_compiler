@@ -1,0 +1,7 @@
+(fun (counter x)
+  (let ((c x))
+    (block
+      (set! c (+ c 1))
+      (set! c (+ c 1))
+      c)))
+(counter 10)

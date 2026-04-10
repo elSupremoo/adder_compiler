@@ -1,0 +1,2 @@
+(fun (negate_num x) (negate x))
+(negate_num 7)

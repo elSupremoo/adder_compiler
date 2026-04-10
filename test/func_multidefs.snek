@@ -1,0 +1,4 @@
+(fun (a x) x)
+(fun (b x) (+ x 1))
+(fun (c x) (+ x 2))
+(c (b (a 5)))

@@ -1,0 +1,2 @@
+(fun (inc x) (+ x 1))
+(inc (inc (inc 5)))

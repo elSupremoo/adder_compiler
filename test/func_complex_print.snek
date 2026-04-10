@@ -1,0 +1,2 @@
+(fun (foo x y) (+ (print x) (print y)))
+(foo 10 20)

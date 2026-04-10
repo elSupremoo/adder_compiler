@@ -1,0 +1,2 @@
+(fun (foo x) x)
+(foo 1 2)

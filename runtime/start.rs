@@ -32,7 +32,8 @@ fn parse_input(input: &str) -> i64 {
     }
 }
 
-fn print_value(val: i64) {
+#[export_name = "\x01snek_print"]
+pub extern "C" fn snek_print(val: i64) -> i64 {
     if val & 1 == 0 {
         // Tag ends with 0 -> Number
         println!("{}", val >> 1);
@@ -46,6 +47,7 @@ fn print_value(val: i64) {
         // Default failure case if we somehow corrupt the tag
         println!("unknown value: {}", val);
     }
+    val
 }
 
 fn main() {
@@ -61,5 +63,5 @@ fn main() {
         our_code_starts_here(input)
     };
     
-    print_value(i);
+    snek_print(i);
 }
