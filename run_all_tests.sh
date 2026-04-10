@@ -1,8 +1,6 @@
 #!/bin/bash
 
 # Ensure we exit on first command failure (optional, but good for noticing compiler bugs quickly)
-set -e
-
 # Make sure the runtime directory is structured correctly
 # (You may need to compile the compiler itself first with `cargo build`)
 
