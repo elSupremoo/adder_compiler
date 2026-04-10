@@ -647,6 +647,7 @@ fn main() -> std::io::Result<()> {
     let mut in_contents = String::new();
     in_file.read_to_string(&mut in_contents)?;
 
+    let in_contents = format!("({})", in_contents);
     let sexp = parse(&in_contents).unwrap();
     let prog = parse_program(&sexp);
 

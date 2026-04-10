@@ -1,8 +1,34 @@
 section .text
 global our_code_starts_here
+extern snek_error
+extern snek_print
+snek_error_invalid_arg:
+  mov rdi, 1
+  call snek_error
+  ret
+snek_error_overflow:
+  mov rdi, 2
+  call snek_error
+  ret
+
 our_code_starts_here:
-  mov rax, 44
-add rax, 1
-sub rax, 1
-add rax, 1
+  push rbp
+  mov rbp, rsp
+  sub rsp, 16
+  mov [rbp-8], rdi
+  mov rax, 88
+  test rax, 1
+  jnz snek_error_invalid_arg
+  add rax, 2
+  jo snek_error_overflow
+  test rax, 1
+  jnz snek_error_invalid_arg
+  sub rax, 2
+  jo snek_error_overflow
+  test rax, 1
+  jnz snek_error_invalid_arg
+  add rax, 2
+  jo snek_error_overflow
+  add rsp, 16
+  pop rbp
   ret
