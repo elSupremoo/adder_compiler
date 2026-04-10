@@ -1,35 +1,40 @@
-# Adder Compiler
+# Diamondback Compiler
 
-Adder is a simple expression compiler written in Rust that translates a subset of Lisp-like S-expressions into executable x86-64 assembly code. 
+Diamondback is a compiler written in Rust that translates a subset of Lisp-like S-expressions into executable x86-64 assembly code. Evolving over iterations from Adder and Cobra, this full version now supports functions, proper execution flow, tagging mechanisms tracking primitives, and dynamically managed stack frames.
 
-This project demonstrates the fundamental stages of compilation: parsing an abstract syntax tree (AST), generating machine-level instructions, assembling, and linking against a custom C-interface runtime.
+## Language Features
+- **Data Types**: Tagged 63-bit signed integers (even tags) and booleans `true` / `false` (tag `1`/`3`).
+- **Control Flow**: `if` conditionals, `loop` and `break` loops.
+- **Variables**: Let-bindings, mutation via `set!`, and lexical scope tracking.
+- **Function Definitions**: Top-level function definitions scoped dynamically.
+- **Foreign Exports**: A native `print` extension executing internal display directives via C bindings.
 
-## Supported Operations
-The compiler supports 32-bit signed integers and the following unary operations:
-* `<number>`: Evaluates to itself.
-* `(add1 <expr>)`: Adds 1 to the result of the expression.
-* `(sub1 <expr>)`: Subtracts 1 from the result of the expression.
-* `(negate <expr>)`: Performs a two's complement negation on the expression.
+## Calling Convention and Stack Layout
+Diamondback adheres to strict standard x86-64 stack structure alignments. Every user-defined function translates into a dedicated labeled assembly segment (`fun_<name>`). 
 
-## Prerequisites
-To build and run this compiler, you need the following installed:
-* **Rust and Cargo** (via `rustup`)
-* **NASM** (Netwide Assembler)
-* **Make**
-* **GCC / Clang** (for linking)
+1. **Parameters**:
+   When invoking a function, the compiler iterates through arguments, caching them to ensure stack alignment integrity (`sub rsp, padding`). Before calling, arguments are dynamically evaluated and consecutively pushed onto the stack from right to left (`push rax`).
+   Inside the function, they are extracted relative to the `rbp` Base Pointer via dynamic positive offsets (`[rbp + 16]`, `[rbp + 24]`, etc.).
 
-*Note for Apple Silicon (M1/M2/M3) users:* This project compiles to x86-64 assembly. The `Makefile` is configured to use Rosetta 2 by cross-compiling the runtime with `rustc --target x86_64-apple-darwin`. Make sure you have added the target via `rustup target add x86_64-apple-darwin`.
+2. **Stack Alignment / macOS Stability**:
+   Functions universally enforce AMD64 ABI 16-byte alignment bounds. The compiler natively detects whenever pushing arguments breaks `rsp` parity against 16 bytes and pads dynamically `8 bytes` upward prior to execution, neutralizing segfaults on OS builds requiring perfect alignment (like macOS).
 
-## Project Structure
-* `src/main.rs`: The core compiler containing the AST definition, parser, and x86-64 code generator.
-* `runtime/start.rs`: The Rust-based runtime that acts as the entry point, calls the compiled assembly, and prints the result from the `rax` register.
-* `test/`: Directory containing `.snek` files used for testing the compiler.
-* `Makefile`: Automates the compilation, assembly, and linking pipeline.
+3. **Locals**: 
+   Standard local environments are loaded dynamically tracking downward below the stack sequence via `[rbp - 8]`, `[rbp - 16]`, and so forth. `rbp` and `rsp` dynamically tear down safely upon `ret`.
+
+## Interesting Programs
+As part of the assignment deliverables, several interesting examples testing recursive limits have been documented under the `test/` directory, notably:
+- `test/func_factorial.snek` - A recursive calculation of Factorial thresholds relying entirely on the internal scope parameter offsets.
+- `test/func_fib.snek` - A Fibonacci sequence generator verifying both negative logic logic breaks and mutual recursive tree resolution.
 
 ## Usage and Testing
-
-To compile and run a specific test file (e.g., `test/add1.snek`), use the `make` command followed by the target `.run` file:
-
+To execute all test configurations:
 ```bash
-make test/add1.run
-./test/add1.run
+./run_all_tests.sh
+```
+
+To run a specific test file explicitly:
+```bash
+make test/func_factorial.run
+./test/func_factorial.run
+```

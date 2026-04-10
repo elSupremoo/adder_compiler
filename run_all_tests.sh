@@ -1,9 +1,5 @@
 #!/bin/bash
 
-# Ensure we exit on first command failure (optional, but good for noticing compiler bugs quickly)
-# Make sure the runtime directory is structured correctly
-# (You may need to compile the compiler itself first with `cargo build`)
-
 echo "Building the compiler..."
 cargo build
 
@@ -34,7 +30,7 @@ for snek_file in test/*.snek; do
             ./"${base_name}.run" $TEST_ARG || echo "--> (Program exited with an error code)"
         else
             # Run without explicit arguments (the `start.rs` defaults to 'false'/'1' if blank, 
-            # or you can just add a default number like 42 below by changing the line to: ./"${base_name}.run" 42)
+
             ./"${base_name}.run" || echo "--> (Program exited with an error code)"
         fi
     else
